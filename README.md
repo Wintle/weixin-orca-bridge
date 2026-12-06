@@ -1,154 +1,158 @@
 # weixin-orca-bridge
 
-微信个人号（iLink Bot API）↔ Orca 本地 Runtime 的双向桥接工具：把 Orca 的多 Bot 会话、审批/提问、异步产出实时推到微信，也把你在微信里的语音、文字、表情、图片与审批操作原路送回 Orca。
+English | [简体中文](README.zh-CN.md)
 
-> **免责说明**：本项目为**非官方的个人桥接工具**，依赖 Orca 本地运行时协议（`orca-runtime.json`、Unix Socket JSON-RPC、E2EE WebSocket、`bots.list` / `agentSession.*` 等）实现，协议未公开承诺稳定性，Orca 升级可能导致兼容性问题；微信侧依赖 iLink Bot API，同样非官方。请自行评估风险，仅在自有设备与自有账号上使用。
+A bidirectional bridge between a personal WeChat account (iLink Bot API) and the local Orca runtime. It streams Orca multi-bot conversations, approval/question prompts, and async outputs to WeChat in real time, and forwards your WeChat text, voice, emojis, images, files, and approval responses back to Orca.
 
-## 架构特点
+> **Disclaimer**: This is an **unofficial personal bridge tool** that relies on local Orca runtime interfaces (`orca-runtime.json`, Unix Socket JSON-RPC, E2EE WebSocket, `bots.list` / `agentSession.*`, etc.) and the unofficial WeChat iLink Bot API. Neither protocol guarantees backward compatibility across upstream updates. Evaluate the risks yourself and use only on your own devices and accounts.
 
-- **微信侧**：`https://ilinkai.weixin.qq.com` 扫码登录、`getupdates` 长轮询、`sendmessage`、CDN AES-128-ECB 图/文件收发。
-- **Orca 侧**：
-  - 读 `~/.orca/orca-runtime.json`，Unix Socket 行分隔 JSON-RPC（`authToken` 鉴权）+ 本机自配对 E2EE WebSocket（`agentSession.subscribeTurnCompletions({includePrompts:true})` 实时事件驱动，断线自动 `agentSession.history` 补偿，仅留 60s 防漏兜底）。
-  - 自动接入 `~/.orca/orca-environments.json` 已配对远端主机，实现多 Bot 跨机实时切换与附件上传。
-  - `bots.list` **动态**解析主 Bot 的 Home Chat（不硬编码 `chatSessionId`），并同时监听 `/new` 独立会话；未配置 `botName` 时自动选取首个在线非暂停 Bot。
-  - `agentSession.send` 投递消息；图片用原生 `{type:"image-ref",path}`。
-- **推送三规则**：微信发起必回推 / PC 真人活跃静默 / 后台异步 10 分钟窗口；待处理审批与提问无视静音强推送。
-- **HTTP**：仅监听 `127.0.0.1:18790` — `GET /health`、`POST /send`。
+## Architecture
 
-## 目录
+- **WeChat side**: QR login via `https://ilinkai.weixin.qq.com`, `getupdates` long-polling, `sendmessage`, native top-bar typing indicator (`sendtyping`), and CDN AES-128-ECB media upload/download.
+- **Orca side**:
+  - Reads `~/.orca/orca-runtime.json`, talks over newline-delimited Unix Socket JSON-RPC (`authToken` auth) and a locally self-paired E2EE WebSocket (`agentSession.subscribeTurnCompletions({ includePrompts: true })`) with automatic `agentSession.history` catch-up on reconnect and a 60s safety fallback poll.
+  - Auto-discovers paired remote Orca hosts from `~/.orca/orca-environments.json` for cross-machine multi-bot switching and remote attachment uploads.
+  - Dynamically resolves the primary bot's Home Chat via `bots.list` (no hardcoded `chatSessionId`) while also tracking `/new` sessions; when `botName` is `null` (default), automatically selects the first online, non-paused local bot.
+  - Delivers messages via `agentSession.send`, using native `{ type: "image-ref", path }` blocks for images.
+- **Three-rule push policy**: WeChat-originated turns always push back / PC-active turns stay silent / background async messages push after a 10-minute PC idle window. Pending approval and question prompts bypass mute and PC-active silence.
+- **Local HTTP API**: Listens on `127.0.0.1:18790` only — `GET /health` and `POST /send`.
 
-| 路径 | 说明 |
-|------|------|
-| `src/main.js` | systemd 常驻入口 |
-| `src/bridge.js` | 桥接主逻辑 |
-| `src/orca-rpc.js` | Orca 本地 RPC |
-| `src/orca-ws.js` | Orca 本地 E2EE WS 订阅 |
-| `src/prompts.js` | 审批/提问识别与快捷回复 |
-| `src/image-hash.js` | SHA-256 + 64 位 dHash 图片指纹匹配 |
-| `src/wechat-api.js` | iLink HTTP API |
-| `src/login.js` | 扫码登录 |
-| `src/rules.js` | 推送三规则 / 指令 / 功能 Emoji / 分段 |
-| `bin/wechat-login.js` | CLI 登录 |
-| `bin/wechat-send.js` | CLI 推送 |
-| `systemd/weixin-orca-bridge.service` | user 单元模板（`%h` 通用路径） |
-| `settings.example.json` | 完整配置示例 |
+## Project Layout
 
-## 快速开始
+| Path | Description |
+|------|-------------|
+| `src/main.js` | Daemon entrypoint (systemd user service) |
+| `src/bridge.js` | Core bridge orchestration, routing, debounce, queueing, and push rules |
+| `src/orca-rpc.js` | Local & remote Orca JSON-RPC client |
+| `src/orca-ws.js` | E2EE WebSocket subscription client |
+| `src/prompts.js` | Approval & question prompt parsing and shortcut resolution |
+| `src/image-hash.js` | SHA-256 + 64-bit dHash sticker/image fingerprinting |
+| `src/wechat-api.js` | iLink Bot HTTP API client |
+| `src/cdn.js` | CDN AES-128-ECB upload/download with bounded file-size guard |
+| `src/login.js` | Interactive / `--qr-only` QR login flow |
+| `src/rules.js` | Push rules, slash commands, functional emojis, and message segmentation |
+| `bin/wechat-login.js` | CLI QR login helper |
+| `bin/wechat-send.js` | CLI proactive push helper |
+| `systemd/weixin-orca-bridge.service` | Generic systemd user unit template (`%h` paths) |
+| `settings.example.json` | Annotated example configuration |
+
+## Quick Start
 
 ```bash
-# 1. 安装依赖
+# 1. Install dependencies
 npm ci
 
-# 2. 扫码登录（交互；或 --qr-only 非阻塞导出二维码）
+# 2. Scan QR code to log in (interactive, or --qr-only to export QR non-blockingly)
 npm run wechat-login
 npm run wechat-login -- --qr-only
 
-# 3. 复制配置示例并按需修改
+# 3. Copy the example config and customize as needed
 mkdir -p ~/.config/weixin-orca-bridge
 cp settings.example.json ~/.config/weixin-orca-bridge/settings.json
 
-# 4. 启动
+# 4. Start the bridge
 npm start
 ```
 
-登录成功后凭据写入 `~/.config/weixin-orca-bridge/credentials.json`（**0600**），后续重启无需重复扫码（token 失效时会提示重新登录）。
+After login, credentials are saved to `~/.config/weixin-orca-bridge/credentials.json` (`0600`), so subsequent restarts do not require scanning again unless the token expires.
 
-## 配置
+## Configuration
 
-- 设置：`~/.config/weixin-orca-bridge/settings.json`（完整字段见 [`settings.example.json`](./settings.example.json)）
-  - `allowedSenders`：微信白名单（空则回退 `boundUserId`）
-  - `botName`：主 Bot 名称；`null`（默认）时自动选取本机首个在线非暂停 Bot
-  - `botIcons`：Bot 徽标图标映射（如 `{"Alpha": "⚡"}`），未配置时默认 `🤖`
-  - `pcActiveSilenceSec` / `ackThresholdMs` / `botBadgeRepeatGapMs`：静默窗口、文字 ack、徽标重复间隔
-  - `inboundCoalesceMs` / `inboundCoalesceMaxMs`：入站消息防抖合并窗口与硬上限（默认 `5000` / `20000` ms）
-  - `queueWhenBusy` / `rushIcons`：会话忙时静默排队（默认 `true`）与插队快捷图标（默认 `["⏩","⏭","❗","‼️"]`）
-  - `includePairedEnvironments`：是否自动接入已配对远端主机
-- 凭据：`credentials.json`（**0600**）、Orca WS 设备凭据 `orca-device.json`（**0600**）
-- 状态：`state.json`（`get_updates_buf`、`lastPcActiveAt`、mute、context_token）
-- 收件：`~/.config/weixin-orca-bridge/inbox/`（保留 7 天，可用 `WEIXIN_BRIDGE_INBOX` 覆盖）
-- 日志：`~/.config/weixin-orca-bridge/logs/`
+- **Settings**: `~/.config/weixin-orca-bridge/settings.json` (see [`settings.example.json`](./settings.example.json) for all keys)
+  - `allowedSenders`: WeChat sender allowlist (falls back to `boundUserId` when empty).
+  - `botName`: Primary bot name; `null` (default) auto-selects the first online, non-paused local bot.
+  - `botIcons`: Bot badge icon map (e.g. `{"Alpha": "⚡"}`), defaulting to `🤖`.
+  - `pcActiveSilenceSec` / `ackThresholdMs` / `botBadgeRepeatGapMs`: PC-active silence window, optional text ack threshold (`0` disables in favor of native typing indicator), and consecutive badge repeat gap.
+  - `inboundCoalesceMs` / `inboundCoalesceMaxMs`: Inbound debounce coalescing window and hard cap (default `5000` / `20000` ms).
+  - `queueWhenBusy` / `rushIcons`: Quietly queue inbound messages while a session is busy (default `true`) and trigger icons for immediate interrupt + send (default `["⏩","⏭","❗","‼️"]`).
+  - `maxSendFileBytes`: Maximum outbound file size for `/send` and CDN upload (default `104857600` = 100 MB; invalid/non-finite values fail-safe to default; finite `<= 0` disables).
+  - `includePairedEnvironments`: Auto-connect paired remote Orca hosts from `~/.orca/orca-environments.json`.
+- **Credentials**: `credentials.json` (`0600`) and Orca WS device identity `orca-device.json` (`0600`).
+- **State**: `state.json` (`get_updates_buf`, `lastPcActiveAt`, mute state, `context_token`, message quote cache).
+- **Inbox**: `~/.config/weixin-orca-bridge/inbox/` (7-day retention, overridable via `WEIXIN_BRIDGE_INBOX`).
+- **Logs**: `~/.config/weixin-orca-bridge/logs/`.
 
-## 微信内指令
+## WeChat Commands
 
 ```text
-/bot [序号|名|next] # 切换目标 Bot（或整条发 🤖/🔀 打开快选菜单，1️⃣~9️⃣ 一键直切，🔄 轮换下一个）
-/bots             # 查看本地与已配对主机上的全部可用 Bot
-/new [话题]       # 新会话（或整条发 🆕 / 🧹）
-/home             # 切回 Home Chat（或整条发 🏠）
-/mute [30m|2h]    # 静音后台异步补推（或 🔇 / 🔇 2h）
-/unmute           # 取消静音（或 🔔）
-/cancel           # 打断当前回合并丢弃未发缓冲/排队消息，等价 /stop（或 🛑 / ⏹️）
-/rush             # 立即插队发送缓冲/排队消息（若任务运行中则先打断），等价 /now（或引用该消息回复 ⏩ / ❗；也可 /bind 11 自定义图标）
-/status           # 查看桥接与 WS/防抖排队/绑定/当前 Bot 状态（或 📊）
-/bind [动作]      # 绑定自定义图片/表情（或 🏷️ / 🔗；无参进入 2 分钟零打字交互菜单，含 10.bot 绑定专属切 Bot 图标）
-/binds            # 查看已绑定的自定义表情列表
-/unbind <动作|all># 解绑自定义表情（如 /unbind allow、/unbind bot:OpsBot）
-/allow [编号]     # 批准当前（或 #编号）待审批项，支持 👍 / 👌 / ✅ / [OK] / 同意 / 1
-/deny [编号]      # 拒绝当前（或 #编号）待审批项，支持 👎 / ❌ / [弱] / 拒绝 / 0
-/answer <回答>    # 回答当前提问（序号或文本；单选支持快捷表情选首项/推荐项）
+/bot [index|name|next] # Switch target bot (or send 🤖/🔀 for picker menu, 1️⃣~9️⃣ to jump, 🔄 to cycle)
+/bots                  # List all available bots across local and paired hosts
+/new [topic]           # Start a new independent session (or send 🆕 / 🧹)
+/home                  # Switch back to Home Chat (or send 🏠)
+/mute [30m|2h]         # Mute background async pushes (or 🔇 / 🔇 2h)
+/unmute                # Unmute background pushes (or 🔔)
+/cancel                # Cancel active turn and drop buffered/queued messages, alias /stop (or 🛑 / ⏹️)
+/rush                  # Flush buffered/queued messages immediately (cancels busy turn first), alias /now (or quote + ⏩ / ❗; bindable via /bind 11)
+/status                # Show bridge, WS, debounce/queue, binding, and active bot status (or 📊)
+/bind [action]         # Bind custom sticker/emoji (or 🏷️ / 🔗; interactive 2-min zero-typing wizard, including 10.bot & 11.rush)
+/binds                 # List custom emoji/sticker bindings
+/unbind <action|all>   # Remove custom binding (e.g. /unbind allow, /unbind bot:OpsBot)
+/allow [index]         # Approve pending prompt (#index), also 👍 / 👌 / ✅ / [OK] / 同意 / 1
+/deny [index]          # Deny pending prompt (#index), also 👎 / ❌ / [弱] / 拒绝 / 0
+/answer <reply>        # Answer pending question (index or text; quick emojis supported for single-select)
 ```
 
-## 多 Bot 单图标切换
+## Multi-Bot One-Icon Switching
 
-- 发 `🤖`（或 `🔀`）打开紧凑 Markdown 菜单，`1️⃣`~`9️⃣` 一键直切，`🔄` 轮换下一个。
-- 在 `settings.json` 的 `botIcons` 里为每个 Bot 配置图标后，**直接发送该图标即可单击切换**（如 `⚡` → Alpha、`🔧` → OpsBot）。
-- 兼容微信内置表情线码：`⚡` ↔ `/:li` / `[闪电]`，`🔧` ↔ `[扳手]`，`📋` ↔ `[便签]`，`🚀` ↔ `[火箭]`。
-- 也可用 `/bot 序号`、`/bot 名称` 切换；远端主机离线时会明确提示并安全回落。
+- Send `🤖` (or `🔀`) to open a compact Markdown bot menu, `1️⃣`–`9️⃣` to switch directly, or `🔄` to cycle to the next online bot.
+- Once icons are mapped in `settings.json` (`botIcons`), **sending that single icon switches directly** (e.g. `⚡` → Alpha, `🔧` → OpsBot).
+- Supports WeChat built-in emoji wire codes (`⚡` ↔ `/:li` / `[闪电]`, `🔧` ↔ `[扳手]`, `📋` ↔ `[便签]`, `🚀` ↔ `[火箭]`).
+- Also supports `/bot <index>` and `/bot <name>`; offline remote hosts fail safely with a clear notice.
 
-## 长按引用临时路由
+## Quote-to-Temp-Route
 
-- 长按引用一条 Bot 消息再回复，桥接会解析其徽标头（`> **🔧 OpsBot**` / `【OpsBot】`）或匹配历史消息 ID，**临时路由到该 Bot/会话**，不改变全局默认 Bot。
-- 临时路由的回复带 `临时回复` 标签；下一条未引用消息仍回到默认 Bot。
-- 引用上下文会剥掉徽标头后再投递给 Bot，保持上下文干净。
+- Long-press and quote any bot message to **temporarily route your reply to that bot/session** without changing your global default bot (matched via cached message IDs, text preview, or bot header badge).
+- Temporary-route replies are tagged accordingly, and your next unquoted message returns to the default bot.
+- Quoted header badges are stripped automatically before forwarding so the bot sees clean context.
 
-## 入站防抖、忙时排队与插队
+## Inbound Debounce, Quiet Busy Queue & Rush Interrupt
 
-- **入站防抖合并**：连续快速发来的多条消息（文字/图片/语音）合并为一次 Orca 投递（`inboundCoalesceMs` 默认 `5000`ms，`inboundCoalesceMaxMs` 默认 `20000`ms 硬上限），缓冲期间立即点亮微信原生“正在输入”指示，`/cancel`（🛑）可丢弃未发缓冲。
-- **静默忙时排队**：目标会话执行中时后续消息默认安静排队（`queueWhenBusy` 默认 `true`），不打断任务、不刷屏；回合完成后先推送回复，再把排队消息合并为一次投递。
-- **引用插队**：引用一条尚未发出的缓冲/排队消息并回复 `⏩` / `❗`（或 `/rush`、`/now`，亦可 `/bind 11` 绑定为表情），立即打断当前任务并插队发送；引用已在历史中的已发消息则不会误打断。
-- 同一会话的并发回合按 assistant 消息序号去重，重连补推不会重复轰炸。
+- **Inbound debounce coalescing**: Rapid bursts of text, images, voice notes, and files are merged into a single Orca turn (`inboundCoalesceMs` default `5000` ms, hard cap `inboundCoalesceMaxMs` `20000` ms). Native WeChat top-bar "typing..." lights up on the first buffered message; `/cancel` (`🛑`) drops unsent buffered messages cleanly.
+- **Quiet busy queueing**: When the target session is busy, new messages quietly queue (`queueWhenBusy: true`) without interrupting the running turn or spamming status bubbles. Once the current turn finishes and its reply is pushed, all queued messages auto-drain as one merged turn.
+- **Quote + rush interrupt**: Quote a buffered or queued message and reply with `⏩` / `❗` (or `/rush`, `/now`, or a custom icon bound to action `11`) to immediately cancel the busy turn and send right away. When the session is idle, it skips the remaining debounce delay without calling `cancelSession`; quoting an already-sent historical message never interrupts an active turn.
+- **Concurrent turn deduplication**: Rule 1 deduplicates replies per session by assistant sequence number so concurrent turns and WS reconnect catch-ups never push duplicates.
 
-## 语音 SILK→WAV 双保险
+## Voice SILK→WAV Dual Delivery
 
-- 微信语音（type=3）优先取 `voice_item.text` 官方转写文本，与音频一并投递（`[语音消息·微信转写]`）。
-- 音频用 `silk-wasm` 在本地把 SILK 转码为 WAV（Plan B）；转码成功后作为 `image-ref` 同类附件路径投递，远端 Bot 场景会先上传到远端主机再引用。
-- 若音频下载/转码失败但存在转写文本，**降级为纯文本投递**，不阻断对话；转写文本尾部标点（“同意。”“拒绝！”）也能命中审批快捷回复。
+- WeChat voice messages (`type=3`) capture `voice_item.text` official transcripts alongside the audio (`[语音消息·微信转写]`).
+- Audio is locally transcoded from SILK to WAV via pure-WASM `silk-wasm` (no native compiler required) and attached to the turn (uploaded automatically to paired remote hosts when targeting a remote bot).
+- If audio download/transcoding fails but transcript text is present, the bridge degrades gracefully to text-only delivery; trailing punctuation on voice transcripts (e.g. "同意。", "拒绝！") still matches approval shortcuts.
 
-## 零打字表情/图片绑定
+## Zero-Typing Emoji & Sticker Binding
 
-- 发 `🏷️`（或 `/bind`）进入 2 分钟交互向导：选择动作（`allow`/`deny`/`status`/`bot` 等）→ 发送一张图片或单个表情即完成绑定。
-- 图片走 **SHA-256 精确匹配 + 64 位 dHash 容差匹配**（抗压缩/缩放），重压缩的 JPEG/GIF 也能命中。
-- 绑定后**零打字**：直接发表情/图片即触发对应动作；`bot` 类绑定可把任意表情变成专属切 Bot 图标。
-- 微信内置表情（`[旺柴]`、`/:dig`、Unicode emoji）同样可绑定；`[动画表情]` 等占位符会被安全拒绝。
+- Send `🏷️` (or `/bind`) to start a 2-minute interactive wizard: pick an action (`allow`, `deny`, `status`, `bot`, `rush`, etc.) and send an image or single emoji.
+- Images are matched via **exact SHA-256 + 64-bit dHash Hamming tolerance**, surviving JPEG/GIF recompression and resizing.
+- Supports Unicode emojis, WeChat built-in emojis (`[旺柴]`, `/:dig`), and custom images; generic animated-sticker placeholders are safely rejected.
 
-## 审批强推送
+## Forced Prompt Pushes
 
-- 待处理的审批 / 提问 prompt **无视静音与 PC 活跃静默**，强推送到微信，附带编号与选项。
-- 支持 `/allow` `/deny` `/answer` 及 👍/👎/👌/✅ 等快捷表情直接放行或拒绝；单选提问可一键选推荐项。
-- 支持引用具体的审批卡片回复，精确解决对应编号（即使存在更新的待审批项）。
-- 桌面端提前处理产生的 stale revision 会给出可读提示；重复 WS 事件按 revision 去重，不重复轰炸。
+- Pending approval and question prompts **bypass mute and PC-active silence** and push immediately with short index numbers and options.
+- Reply with `/allow`, `/deny`, `/answer`, or quick emojis (`👍`/`👎`/`👌`/`✅`), or quote a specific prompt card to resolve that exact `#index` even when newer prompts exist.
+- Stale revisions (already resolved on desktop) return a readable notice, and duplicate WS events are deduplicated by revision.
 
-## HTTP / CLI 主动推送
+## HTTP & CLI Proactive Push
 
 ```bash
-# HTTP（仅 loopback）
+# Local HTTP API (loopback only)
 curl -s http://127.0.0.1:18790/health
 curl -s -X POST http://127.0.0.1:18790/send \
   -H 'Content-Type: application/json' \
-  -d '{"text":"构建完成"}'
+  -d '{"text":"Build succeeded"}'
 
-# CLI（默认指向 http://127.0.0.1:18790，可用 WEIXIN_BRIDGE_URL 覆盖）
-npm run wechat-send -- '你好'
-npm run wechat-send -- '报告' --file /abs/path/report.pdf
-npm run wechat-send -- '报告' --json   # 机器可读输出
+# CLI (targets http://127.0.0.1:18790 by default; override with WEIXIN_BRIDGE_URL)
+npm run wechat-send -- 'Hello'
+npm run wechat-send -- 'Report' --file /abs/path/report.pdf
+npm run wechat-send -- 'Report' --json   # machine-readable output
 ```
 
-## systemd 部署模板
+Outbound files are size-checked against `maxSendFileBytes` (default 100 MB) using bounded file-descriptor reads before uploading, returning HTTP `413` (`file_too_large`) if exceeded.
 
-`systemd/weixin-orca-bridge.service` 是通用 user 单元模板，全部路径使用 `%h`，无机器特定硬编码：
+## systemd User Service Template
+
+`systemd/weixin-orca-bridge.service` uses generic `%h` paths with no machine-specific hardcoding:
 
 ```bash
-# 假设仓库克隆到 ~/weixin-orca-bridge
+# Assuming the repo is cloned at ~/weixin-orca-bridge
 mkdir -p ~/.config/systemd/user
 cp systemd/weixin-orca-bridge.service ~/.config/systemd/user/
 systemctl --user daemon-reload
@@ -156,22 +160,22 @@ systemctl --user enable --now weixin-orca-bridge
 journalctl --user -u weixin-orca-bridge -f
 ```
 
-单元默认 `ExecStart=/usr/bin/node %h/weixin-orca-bridge/src/main.js`、配置目录 `%h/.config/weixin-orca-bridge`；若你的克隆路径不同，请相应修改 `ExecStart` 与 `WorkingDirectory`。
+Adjust `ExecStart` and `WorkingDirectory` if you clone the repository to a different path.
 
-## 测试
+## Testing
 
 ```bash
 npm test
 ```
 
-覆盖：活跃静默三规则、全部微信指令与功能 Emoji、入站防抖合并与忙时排队、⏩/❗ 引用插队、Rule 1 并发回复去重、自定义表情包 SHA-256 + dHash 绑定与零打字向导、多 Bot 单图标切换与跨机路由、长按引用临时路由、连续回复徽标抑制、审批强推送与去重、单选提问快捷表情、WS E2EE 握手与重连补偿、白名单、AES 往返、`ret=-14`、超长分段、`image-ref` 信封、fingerprint、语音 SILK→WAV 转写双保险。
+Covers the three push rules, all WeChat commands and functional emojis, inbound debounce coalescing and busy queueing, `⏩`/`❗` quote rush interrupts, Rule 1 concurrent reply deduplication, outbound `aes_key` encoding and bounded `maxSendFileBytes` guards, custom sticker SHA-256 + dHash binding, multi-bot one-icon switching, quote-to-temp-route, consecutive badge suppression, forced prompt pushes, E2EE WebSocket handshake & reconnect catch-up, sender allowlist, AES roundtrips, `ret=-14` auth invalidation, segmentation, `image-ref` envelopes, and SILK→WAV voice dual delivery.
 
-## 安全与隐私说明
+## Security & Privacy
 
-- 不走 Orca Cloud / webhooks / orchestration send / Plugin，全部流量仅在本机（loopback HTTP + Unix Socket + 本地/已配对 E2EE WebSocket）内闭环。
-- 凭据仅存于 `0600` 的 `credentials.json` / `orca-device.json`；日志、health、worker 汇报中不出现明文 token；单元文件不携带任何密钥。
-- HTTP 仅监听 `127.0.0.1`；微信白名单（`allowedSenders`）决定谁能把消息送进桥。
-- 仓库不含任何真实账号、会话 ID、主机名或个人路径；配置示例全部使用占位符与文档专用示例地址（`192.0.2.0/24` RFC 5737）。
+- Does not use Orca Cloud, webhooks, orchestration mail, or plugins — all traffic stays within loopback HTTP, local Unix Socket, and local/paired E2EE WebSockets.
+- Credentials are stored only in `0600` files (`credentials.json`, `orca-device.json`); tokens never appear in logs, `/health`, or unit files.
+- HTTP binds strictly to `127.0.0.1`, and `allowedSenders` restricts who can send inbound messages into Orca.
+- The repository contains zero real accounts, session IDs, private hostnames, or personal paths; examples use RFC 5737 documentation addresses (`192.0.2.0/24`).
 
 ## License
 
