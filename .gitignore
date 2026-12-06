@@ -1,0 +1,36 @@
+# secrets & runtime
+node_modules/
+credentials.json
+orca-device.json
+settings.json
+state.json
+*.0600
+state/
+inbox/
+logs/
+*.log
+.env
+.env.*
+
+# runtime artifacts
+wechat-inbox/
+qr/
+*.sync.json
+*.wav
+*.silk
+*.mp3
+*.ogg
+*.mp4
+*.pem
+*.key
+secrets/
+
+# OS / editor
+.DS_Store
+.idea/
+.vscode/
+*.swp
+
+# test coverage
+coverage/
+.nyc_output/

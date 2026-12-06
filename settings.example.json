@@ -1,0 +1,26 @@
+{
+  "allowedSenders": ["<your-sender-id>@im.wechat"],
+  "botName": null,
+  "botIcons": {
+    "Alpha": "⚡",
+    "OpsBot": "🔧",
+    "DocBot": "📋",
+    "ResearchBot": "🚀"
+  },
+  "pcActiveSilenceSec": 600,
+  "ackThresholdMs": 0,
+  "typingKeepaliveMs": 5000,
+  "inboundCoalesceMs": 5000,
+  "inboundCoalesceMaxMs": 20000,
+  "queueWhenBusy": true,
+  "rushIcons": ["⏩", "⏭", "❗", "‼️"],
+  "longPollTimeoutMs": 35000,
+  "inboxRetentionDays": 7,
+  "maxSegmentChars": 1800,
+  "maxSendFileBytes": 104857600,
+  "stickerDhashThreshold": 8,
+  "bindWizardTtlMs": 120000,
+  "stickerBindings": [],
+  "includePairedEnvironments": true,
+  "botBadgeRepeatGapMs": 600000
+}

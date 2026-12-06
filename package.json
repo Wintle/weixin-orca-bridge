@@ -1,0 +1,29 @@
+{
+  "name": "weixin-orca-bridge",
+  "version": "1.0.0",
+  "description": "WeChat personal-bot (iLink) <-> Orca local runtime bridge: multi-bot routing, prompt approvals, and push notifications",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "wechat-login": "./bin/wechat-login.js",
+    "wechat-send": "./bin/wechat-send.js"
+  },
+  "scripts": {
+    "start": "node src/main.js",
+    "test": "node --test test/*.test.js",
+    "wechat-login": "node bin/wechat-login.js",
+    "wechat-send": "node bin/wechat-send.js"
+  },
+  "dependencies": {
+    "jpeg-js": "^0.4.4",
+    "omggif": "^1.0.10",
+    "pngjs": "^7.0.0",
+    "qrcode-terminal": "0.12.0",
+    "silk-wasm": "^3.7.1",
+    "tweetnacl": "^1.0.3"
+  }
+}

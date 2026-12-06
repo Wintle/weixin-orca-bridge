@@ -1,0 +1,28 @@
+[Unit]
+Description=WeChat Bot <-> Orca Bridge
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/node %h/weixin-orca-bridge/src/main.js
+Restart=always
+RestartSec=3
+WorkingDirectory=%h/weixin-orca-bridge
+# Clear environment — credentials live only in 0600 credentials.json
+Environment=NODE_ENV=production
+Environment=WEIXIN_BRIDGE_CONFIG_DIR=%h/.config/weixin-orca-bridge
+# Logs: journald + file under config dir (bridge opens its own file)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=weixin-orca-bridge
+# Hardening (no secrets in unit)
+# PrivateTmp must stay off: bridge must read host /tmp paths passed to wechat-send --file
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.config/weixin-orca-bridge %h/.config/weixin-orca-bridge/inbox %h/.config/weixin-orca-bridge/logs
+# Never put tokens in Environment= or ExecStart
+
+[Install]
+WantedBy=default.target
